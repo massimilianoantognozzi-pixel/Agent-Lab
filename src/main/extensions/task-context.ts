@@ -243,6 +243,10 @@ export class TaskContextImpl implements TaskContext {
   }
 
   async answerQuestion(answer: string, userInput?: string): Promise<boolean> {
+    // Extensions never answer the NodeMetrica engine: its permissions belong to the owner.
+    if (this.task.isAwaitingOwnerAnswer()) {
+      return false;
+    }
     return this.task.answerQuestion(answer, userInput);
   }
 

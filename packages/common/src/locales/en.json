@@ -722,6 +722,16 @@
       "openEditor": "Open Editor"
     },
     "gui": "Appearance",
+    "nodeMetrica": {
+      "title": "NodeMetrica engine",
+      "description": "The NodeMetrica mode runs the external NodeMetrica engine, one process per task. API keys stay in environment variables; MCP servers and their permissions are set in the engine's own files.",
+      "engineDir": "Engine folder",
+      "nodePath": "Node 24 executable",
+      "model": "Model (provider/model, empty = engine default)",
+      "copioneFile": "Script for the fake model (finto/ only, tests and demos)",
+      "mcp": "MCP servers (names from the engine's mcp.json)",
+      "mcpEmpty": "No MCP servers"
+    },
     "imageGeneration": {
       "title": "Image generation",
       "off": "Off",
@@ -1295,6 +1305,7 @@
     "cloneProjectFailed": "Failed to clone the project"
   },
   "mode": {
+    "nodemetrica": "NodeMetrica",
     "code": "Code",
     "ask": "Ask",
     "architect": "Architect",
@@ -1302,6 +1313,7 @@
     "agent": "Agent"
   },
   "modeTooltip": {
+    "nodemetrica": "Runs the external NodeMetrica engine: every task is checked by its supervisor and exit gate",
     "code": "Direct code generation and editing with Aider AI assistant",
     "agent": "Autonomous AI agent with advanced reasoning and tool usage capabilities",
     "ask": "Ask questions about your codebase without making changes",

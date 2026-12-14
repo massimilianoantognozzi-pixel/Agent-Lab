@@ -781,8 +781,23 @@ export interface MemoryEmbeddingProgress {
   error?: string;
 }
 
+/** Settings of the NodeMetrica mode: Agent-Lab runs the external NodeMetrica engine through its public protocol. */
+export interface NodeMetricaSettings {
+  /** Folder of the NodeMetrica engine (fallback: NODEMETRICA_MOTORE_DIR). */
+  engineDir?: string;
+  /** Node 24+ executable; default `node` from PATH. */
+  nodePath?: string;
+  /** `provider/model`; empty = the engine's local default model. */
+  model?: string;
+  /** Names of MCP servers configured in the engine's own files. */
+  mcp?: string[];
+  /** JSON script for the engine's fake model (`finto/...` only), for zero-cost tests and demos. */
+  copioneFile?: string;
+}
+
 export interface SettingsData {
   onboardingFinished?: boolean;
+  nodeMetrica?: NodeMetricaSettings;
   imageGeneration?: {
     providerId: string;
     model: 'gpt-image-2.6-sunburst' | 'gpt-image-2.6-flare';

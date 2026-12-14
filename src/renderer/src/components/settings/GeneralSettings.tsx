@@ -12,6 +12,7 @@ import { Input } from '../common/Input';
 
 import { LanguageSelector } from './LanguageSelector';
 import { ImageGenerationSettings } from './ImageGenerationSettings';
+import { NodeMetricaSettings } from './NodeMetricaSettings';
 
 import type { ProviderProfile } from '@common/types';
 
@@ -431,6 +432,8 @@ export const GeneralSettings = ({
       </Section>
 
       <ImageGenerationSettings settings={settings} setSettings={setSettings} providers={providers} />
+
+      <NodeMetricaSettings settings={settings} setSettings={setSettings} />
 
       <Section id="general-notifications" title={t('settings.notificationsAndFiles.title')}>
         <div className="px-4 py-5 space-y-6">

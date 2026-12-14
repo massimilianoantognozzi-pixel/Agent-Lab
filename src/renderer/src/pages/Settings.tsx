@@ -107,6 +107,7 @@ export const Settings = ({
         { id: 'general-messages', label: t('settings.messages.title') },
         { id: 'general-prompt', label: t('settings.promptBehavior.title') },
         { id: 'general-image-generation', label: t('settings.imageGeneration.title') },
+        { id: 'general-nodemetrica', label: t('settings.nodeMetrica.title') },
         {
           id: 'general-notifications',
           label: t('settings.notificationsAndFiles.title'),

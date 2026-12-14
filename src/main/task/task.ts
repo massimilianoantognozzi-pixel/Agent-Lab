@@ -142,6 +142,8 @@ import type { SmartCompactionPassSelection } from '@/agent/smart-compaction';
 import type { SmartCompactionOptions } from '@common/extensions';
 import type { RecordedModelSettings, RootTurnRecord, WorkerProgress, WorkerRecord } from '@/agent/worker-checkpoint';
 
+import { NodeMetricaSession, type NodeMetricaPort, type OwnerAnswer, type SessionOutcome } from '@/nodemetrica/session';
+import { NODEMETRICA_MODE, resolveNodeMetricaConfig } from '@/nodemetrica/config';
 import { checkoutIsClosing } from '@/agent/desktop-stop';
 import { ExtensionEventMap, ExtensionManager } from '@/extensions/extension-manager';
 import {
@@ -245,12 +247,30 @@ const getTaskFinishedNotificationText = (task: TaskData) => {
   }`;
 };
 
+// Closing the app waits for the engine's report at most this long, then the engine is killed.
+const DESKTOP_CLOSE_ENGINE_GRACE_MS = 10_000;
+
+export const isNodeMetricaQuestion = (question: QuestionData): boolean => question.internal === true && !!question.key?.startsWith('nodemetrica:');
+
+const NODEMETRICA_TASK_STATES: Record<SessionOutcome, DefaultTaskState> = {
+  done: DefaultTaskState.Done,
+  review: DefaultTaskState.ReadyForReview,
+  'needs-decision': DefaultTaskState.MoreInfoNeeded,
+  stopped: DefaultTaskState.Interrupted,
+  error: DefaultTaskState.Interrupted,
+};
+
 export class Task {
   private initialized = false;
   private writableGoalLoaded = false;
   private initPromise: Promise<void> | null = null;
   private connectors: Connector[] = [];
   private currentQuestion: QuestionData | null = null;
+  private nodeMetrica?: NodeMetricaSession;
+  /** Grows when the engine's pending question is cancelled. */
+  private nodeMetricaAsk = 0;
+  /** Resolver of the engine's open question: only an answer to that very question reaches it. */
+  private ownerResolve?: (answer: [string, string | undefined]) => void;
   private currentQuestionResolves: ((answer: [string, string | undefined]) => void)[] = [];
   private storedQuestionAnswers: Map<string, 'y' | 'n'> = new Map();
   private currentPromptContext: PromptContext | null = null;
@@ -1059,6 +1079,8 @@ export class Task {
   }
 
   private async closeTask(clearContext: boolean, cleanupEmptyTask: boolean) {
+    this.nodeMetrica?.dispose();
+    this.nodeMetrica = undefined;
     this.writableGoalLoaded = false;
     this.rootTurnClosed = true;
     this.stopFileWatching();
@@ -1176,7 +1198,9 @@ export class Task {
   }
 
   public isPromptRunning() {
-    return this.rootTurnInUse || !!this.workflowRun || !!this.currentPromptContext || this.agent.isRunning() || this.isCompacting;
+    return (
+      this.rootTurnInUse || !!this.workflowRun || !!this.currentPromptContext || this.agent.isRunning() || this.isCompacting || !!this.nodeMetrica?.isWorking()
+    );
   }
 
   public hasQueuedPrompts(): boolean {
@@ -1202,6 +1226,7 @@ export class Task {
   }
 
   public async stopForDesktopClose(): Promise<void> {
+    this.nodeMetrica?.stop(DESKTOP_CLOSE_ENGINE_GRACE_MS);
     this.desktopCloseState = 'closing';
     this.agent.desktopStop.request();
     this.stopAgentGoalWake();
@@ -1780,6 +1805,11 @@ export class Task {
 
     await this.telemetryManager.captureRunPrompt(this, mode);
 
+    if (mode === NODEMETRICA_MODE) {
+      await this.runPromptInNodeMetrica(prompt, promptContext);
+      return [];
+    }
+
     let responses: ResponseCompletedData[] = [];
     if (!AIDER_MODES.includes(mode)) {
       const profile = await this.getTaskAgentProfile();
@@ -1887,6 +1917,123 @@ export class Task {
     }
 
     return [];
+  }
+
+  /** NodeMetrica mode: the external NodeMetrica engine does the work, through its public protocol only. */
+  private async runPromptInNodeMetrica(prompt: string, promptContext: PromptContext): Promise<void> {
+    if (!this.nodeMetrica?.isOpen()) {
+      try {
+        const config = resolveNodeMetricaConfig(this.store.getSettings().nodeMetrica);
+        this.nodeMetrica = new NodeMetricaSession(config, this.getTaskDir(), this.nodeMetricaPort(promptContext));
+      } catch (error) {
+        this.addLogMessage('error', error instanceof Error ? error.message : String(error), true, promptContext);
+        return;
+      }
+    }
+    this.contextManager.addContextMessage({ id: promptContext.id, role: MessageRole.User, content: prompt, promptContext, timestamp: Date.now() });
+    await this.saveTask({ name: this.task.name || this.getTaskNameFromPrompt(prompt) });
+    await this.nodeMetrica.run(prompt);
+    this.addLogMessage('loading', undefined, true, promptContext);
+  }
+
+  private nodeMetricaPort(promptContext: PromptContext): NodeMetricaPort {
+    const base = { baseDir: this.project.baseDir, taskId: this.taskId, promptContext };
+    return {
+      showResponse: (text) => {
+        const messageId = uuidv4();
+        this.eventManager.sendResponseChunk({ ...base, messageId, chunk: text });
+        this.sendResponseCompleted({ ...base, type: 'response-completed', messageId, content: text, timestamp: Date.now() });
+        this.contextManager.addContextMessage({ id: messageId, role: MessageRole.Assistant, content: text, promptContext, timestamp: Date.now() });
+      },
+      showEvent: (name, data) =>
+        this.sendToolMessage({
+          ...base,
+          type: 'tool',
+          id: uuidv4(),
+          serverName: 'nodemetrica',
+          toolName: name,
+          args: data,
+          finished: true,
+          timestamp: Date.now(),
+        }),
+      showTool: (id, name, args, response, finished) =>
+        this.sendToolMessage({ ...base, type: 'tool', id, serverName: 'nodemetrica', toolName: name, args, response, finished, timestamp: Date.now() }),
+      log: (level, text) => this.addLogMessage(level, text, true, promptContext),
+      askOwner: (key, text) => this.askOwner(key, text),
+      cancelOwnerQuestion: () => this.cancelOwnerQuestion(),
+      workingChanged: (working, acceptsMessage) => {
+        this.addLogMessage('loading', undefined, !working, promptContext);
+        // Prompts typed while the engine worked go to it only when it waits for a message, never as the answer to
+        // a permission the owner has not seen yet.
+        if (!working && acceptsMessage) {
+          setImmediate(() => !this.closing && this.nodeMetrica && void this.runNextQueuedPrompt());
+        }
+      },
+      taskStarted: () =>
+        void this.saveTask({ startedAt: new Date().toISOString(), completedAt: undefined, state: DefaultTaskState.InProgress }).catch((error) =>
+          logger.warn('NodeMetrica: could not save the task state', { error }),
+        ),
+      taskEnded: (outcome) => {
+        void this.saveTask({ state: NODEMETRICA_TASK_STATES[outcome], ...(outcome === 'done' ? { completedAt: new Date().toISOString() } : {}) }).catch(
+          (error) => logger.warn('NodeMetrica: could not save the task state', { error }),
+        );
+        this.notifyIfEnabled('NodeMetrica', 'Il compito NodeMetrica è finito.');
+      },
+      debug: (text) => logger.debug(text, { baseDir: this.project.baseDir, taskId: this.taskId }),
+    };
+  }
+
+  /** A question only the owner answers: no stored answers, no extensions. */
+  /** True while the NodeMetrica engine waits for an answer that only the owner may give. */
+  public isAwaitingOwnerAnswer(): boolean {
+    return !!this.currentQuestion && isNodeMetricaQuestion(this.currentQuestion);
+  }
+
+  private async askOwner(key: string, text: string): Promise<OwnerAnswer> {
+    this.cancelOwnerQuestion();
+    const ask = this.nodeMetricaAsk;
+    // Another question (agent, extension) is open: wait for it, so that its answer never answers the engine's.
+    while (this.currentQuestion) {
+      await new Promise((resolve) => this.currentQuestionResolves.push(resolve));
+    }
+    if (ask !== this.nodeMetricaAsk || this.closing) {
+      return { answer: 'n' };
+    }
+    const question: QuestionData = {
+      baseDir: this.project.baseDir,
+      taskId: this.taskId,
+      text,
+      key,
+      internal: true,
+      defaultAnswer: 'n',
+      answers: [
+        { text: '(S)ì', shortkey: 'y' },
+        { text: '(N)o', shortkey: 'n' },
+      ],
+    };
+    return new Promise<OwnerAnswer>((resolve) => {
+      this.currentQuestion = question;
+      this.ownerResolve = ([answer, userInput]) => resolve({ answer: answer === 'y' ? 'y' : 'n', userInput });
+      this.notifyIfEnabled('Il motore NodeMetrica aspetta', text);
+      this.eventManager.sendAskQuestion(question);
+    });
+  }
+
+  private cancelOwnerQuestion(): void {
+    this.nodeMetricaAsk++;
+    const question = this.currentQuestion;
+    if (!question || !isNodeMetricaQuestion(question)) {
+      return;
+    }
+    this.currentQuestion = null;
+    const ownerResolve = this.ownerResolve;
+    this.ownerResolve = undefined;
+    // Questions parked behind the engine's one only wait for it to go: they wake up, their own answer is still to come.
+    const parked = this.currentQuestionResolves;
+    this.currentQuestionResolves = [];
+    this.eventManager.sendQuestionAnswered(this.project.baseDir, this.taskId, question, 'n');
+    ownerResolve?.(['n', undefined]);
+    parked.forEach((resolve) => resolve(['n', undefined]));
   }
 
   public async runPromptInAider(mode: Mode, prompt: string, promptContext: PromptContext, sendNotification = true): Promise<ResponseCompletedData[]> {
@@ -3220,12 +3367,15 @@ export class Task {
       return false;
     }
 
-    const extensionResult = await this.extensionManager.dispatchEvent('onQuestionAnswered', { question, answer, userInput }, this.project, this);
+    // The NodeMetrica engine's questions belong to the owner alone: extensions never change those answers.
+    if (!isNodeMetricaQuestion(question)) {
+      const extensionResult = await this.extensionManager.dispatchEvent('onQuestionAnswered', { question, answer, userInput }, this.project, this);
+      answer = extensionResult.answer;
+      userInput = extensionResult.userInput;
+    }
     if (this.currentQuestion !== question) {
       return false;
     }
-    answer = extensionResult.answer;
-    userInput = extensionResult.userInput;
 
     logger.info('Answering question:', {
       baseDir: this.project.baseDir,
@@ -3245,18 +3395,21 @@ export class Task {
       }
     }
 
+    const ownerOnly = isNodeMetricaQuestion(question);
     if (!determinedAnswer) {
-      determinedAnswer = normalizedAnswer === 'a' || normalizedAnswer === 'y' ? 'y' : 'n';
+      // An engine question accepts only an explicit yes: «always» does not exist there.
+      determinedAnswer = !ownerOnly && (normalizedAnswer === 'a' || normalizedAnswer === 'y') ? 'y' : 'n';
     }
 
-    if (normalizedAnswer === 'a') {
+    // Answers to the engine are never remembered.
+    if (!ownerOnly && normalizedAnswer === 'a') {
       logger.debug('Storing answer for question due to "a" (Always) input:', {
         baseDir: this.project.baseDir,
         questionKey: this.getQuestionKey(this.currentQuestion),
         rawInput: answer,
       });
       this.storedQuestionAnswers.set(this.getQuestionKey(this.currentQuestion), 'y');
-    } else if (normalizedAnswer === 'd') {
+    } else if (!ownerOnly && normalizedAnswer === 'd') {
       logger.debug('Storing answer for question due to "d" (Don\'t ask again) input:', {
         baseDir: this.project.baseDir,
         questionKey: this.getQuestionKey(this.currentQuestion),
@@ -3275,6 +3428,11 @@ export class Task {
     // Send question-answered event
     this.eventManager.sendQuestionAnswered(this.project.baseDir, this.taskId, questionToAnswer, determinedAnswer, userInput);
 
+    const ownerResolve = ownerOnly ? this.ownerResolve : undefined;
+    if (ownerOnly) {
+      this.ownerResolve = undefined;
+      ownerResolve?.([determinedAnswer, userInput]);
+    }
     if (this.currentQuestionResolves.length > 0) {
       for (const currentQuestionResolve of this.currentQuestionResolves) {
         currentQuestionResolve([determinedAnswer!, userInput]);
@@ -3283,7 +3441,7 @@ export class Task {
       return true;
     }
 
-    return false;
+    return !!ownerResolve;
   }
 
   public async addFiles(...contextFiles: ContextFile[]) {
@@ -3645,7 +3803,7 @@ export class Task {
     }
     questionData = extensionResult.question;
 
-    if (this.currentQuestion) {
+    while (this.currentQuestion) {
       // Wait if another question is already pending
       await new Promise((resolve) => {
         this.currentQuestionResolves.push(resolve);
@@ -4495,6 +4653,10 @@ export class Task {
   }
 
   public async interruptResponse(interruptId?: string, preserveGovernedGoal = false) {
+    if (this.nodeMetrica?.isOpen() && (this.nodeMetrica.isWorking() || this.getCurrentMode() === NODEMETRICA_MODE)) {
+      this.nodeMetrica.stop();
+      return;
+    }
     if (this.workflowRun) {
       if (preserveGovernedGoal) {
         this.workflowRun.abort(WORKFLOW_SHUTDOWN);

@@ -722,6 +722,16 @@
       "openEditor": "Apri editor"
     },
     "gui": "Aspetto",
+    "nodeMetrica": {
+      "title": "Motore NodeMetrica",
+      "description": "La modalità NodeMetrica usa il motore NodeMetrica esterno, un processo per compito. Le chiavi restano nelle variabili d'ambiente; i server MCP e i loro permessi si impostano nei file del motore.",
+      "engineDir": "Cartella del motore",
+      "nodePath": "Programma Node 24",
+      "model": "Modello (fornitore/modello, vuoto = quello del motore)",
+      "copioneFile": "Copione del modello finto (solo finto/, per prove e demo)",
+      "mcp": "Server MCP (nomi del file mcp.json del motore)",
+      "mcpEmpty": "Nessun server MCP"
+    },
     "imageGeneration": {
       "title": "Generazione immagini",
       "off": "Disattivata",
@@ -1295,6 +1305,7 @@
     "cloneProjectFailed": "Impossibile clonare il progetto"
   },
   "mode": {
+    "nodemetrica": "NodeMetrica",
     "code": "Codice",
     "ask": "Domanda",
     "architect": "Architetto",
@@ -1302,6 +1313,7 @@
     "agent": "Agente"
   },
   "modeTooltip": {
+    "nodemetrica": "Usa il motore NodeMetrica esterno: ogni compito passa dal suo supervisore e dal controllo finale",
     "code": "Generazione e modifica diretta del codice con l'assistente IA Aider",
     "agent": "Agente IA autonomo con ragionamento avanzato e uso degli strumenti",
     "ask": "Fai domande sul codice senza apportare modifiche",

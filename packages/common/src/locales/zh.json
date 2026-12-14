@@ -720,6 +720,16 @@
       "openEditor": "打开编辑器"
     },
     "gui": "GUI",
+    "nodeMetrica": {
+      "title": "NodeMetrica 引擎",
+      "description": "NodeMetrica 模式运行外部 NodeMetrica 引擎，每个任务一个进程。API 密钥保存在环境变量中；MCP 服务器及其权限在引擎自己的文件中设置。",
+      "engineDir": "引擎文件夹",
+      "nodePath": "Node 24 可执行文件",
+      "model": "模型（提供商/模型，留空 = 引擎默认）",
+      "copioneFile": "模拟模型脚本（仅 finto/，用于测试和演示）",
+      "mcp": "MCP 服务器（引擎 mcp.json 中的名称）",
+      "mcpEmpty": "没有 MCP 服务器"
+    },
     "imageGeneration": {
       "title": "图像生成",
       "off": "关闭",
@@ -1207,6 +1217,7 @@
     "cloneProjectFailed": "克隆项目失败"
   },
   "mode": {
+    "nodemetrica": "NodeMetrica",
     "code": "代码",
     "ask": "提问",
     "architect": "架构",
@@ -1214,6 +1225,7 @@
     "agent": "代理"
   },
   "modeTooltip": {
+    "nodemetrica": "使用外部 NodeMetrica 引擎：每个任务都经过其监督和最终检查",
     "code": "使用 Aider AI 助手进行直接代码生成和编辑",
     "agent": "具有高级推理和工具使用能力的自主 AI 代理",
     "ask": "询问有关代码库的问题而不进行更改",

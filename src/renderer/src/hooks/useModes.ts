@@ -5,7 +5,7 @@ import { FaRegQuestionCircle } from 'react-icons/fa';
 import { FiLayers } from 'react-icons/fi';
 import { RiRobot2Line } from 'react-icons/ri';
 import { GoProjectRoadmap } from 'react-icons/go';
-import { TbTargetArrow } from 'react-icons/tb';
+import { TbShieldCheck, TbTargetArrow } from 'react-icons/tb';
 import { Mode } from '@common/types';
 
 import { useReactIcons, type ReactIconsMap } from '@/utils/extension-icons';
@@ -28,6 +28,12 @@ export const BUILT_IN_MODES: ItemConfig<Mode>[] = [
     icon: RiRobot2Line,
     labelKey: 'mode.agent',
     tooltipKey: 'modeTooltip.agent',
+  },
+  {
+    value: 'nodemetrica',
+    icon: TbShieldCheck,
+    labelKey: 'mode.nodemetrica',
+    tooltipKey: 'modeTooltip.nodemetrica',
   },
   {
     value: 'code',

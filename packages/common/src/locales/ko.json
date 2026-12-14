@@ -720,6 +720,16 @@
       "openEditor": "에디터 열기"
     },
     "gui": "모양",
+    "nodeMetrica": {
+      "title": "NodeMetrica 엔진",
+      "description": "NodeMetrica 모드는 외부 NodeMetrica 엔진을 작업당 하나의 프로세스로 실행합니다. API 키는 환경 변수에 있으며, MCP 서버와 권한은 엔진 자체 파일에서 설정합니다.",
+      "engineDir": "엔진 폴더",
+      "nodePath": "Node 24 실행 파일",
+      "model": "모델 (제공자/모델, 비우면 엔진 기본값)",
+      "copioneFile": "가짜 모델 스크립트 (finto/ 전용, 테스트 및 데모)",
+      "mcp": "MCP 서버 (엔진 mcp.json의 이름)",
+      "mcpEmpty": "MCP 서버 없음"
+    },
     "imageGeneration": {
       "title": "이미지 생성",
       "off": "사용 안 함",
@@ -1273,6 +1283,7 @@
     "cloneProjectFailed": "프로젝트를 복제하지 못했습니다"
   },
   "mode": {
+    "nodemetrica": "NodeMetrica",
     "code": "코드",
     "ask": "질문",
     "architect": "아키텍트",
@@ -1280,6 +1291,7 @@
     "agent": "에이전트"
   },
   "modeTooltip": {
+    "nodemetrica": "외부 NodeMetrica 엔진 사용: 모든 작업은 감독과 최종 검사를 거칩니다",
     "code": "Aider AI 어시스턴트로 직접 코드를 생성하고 편집합니다",
     "agent": "고급 추론과 도구 사용 능력을 갖춘 자율 AI 에이전트입니다",
     "ask": "코드를 변경하지 않고 코드베이스에 대해 질문합니다",
