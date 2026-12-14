@@ -50,7 +50,8 @@
     "test:e2e:headed": "playwright test --config e2e/playwright.config.ts --headed",
     "test:e2e:debug": "playwright test --config e2e/playwright.config.ts --debug",
     "validate:locales": "node scripts/validate-locales.mjs",
-    "validate": "npm-run-all --parallel lint typecheck test:web test:node validate:locales"
+    "validate": "npm-run-all --parallel lint typecheck test:web test:node validate:locales",
+    "build:nodemetrica-mcp": "vite build --config vite.config.nodemetrica-mcp.ts"
   },
   "dependencies": {
     "@ai-sdk/alibaba": "2.0.60",
