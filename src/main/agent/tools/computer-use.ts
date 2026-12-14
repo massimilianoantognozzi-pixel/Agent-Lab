@@ -5,40 +5,17 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 
+import { actionSchema, describeActionReply, driverCall, observationArgs, readObservation, windowListSchema } from './computer-actions';
 import { openComputerDriver } from './computer-driver';
 import { checkBrowserEnded, createPrivateBrowser } from './computer-browser';
 import { currentComputerWork } from './host-execution';
 
+import type { WindowRef, WindowSnapshot } from './computer-actions';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { MessageBoxOptions } from 'electron';
 import type { Task } from '@/task';
 
 import { convertMcpResultToModelOutput } from '@/agent/utils';
-
-const windowSchema = z.object({ pid: z.number().int().positive(), window_id: z.number().int().positive(), app_name: z.string(), title: z.string() });
-type WindowRef = z.infer<typeof windowSchema>;
-const point = z.object({ x: z.number().int().nonnegative(), y: z.number().int().nonnegative() });
-const target = z.union([z.object({ element: z.number().int().nonnegative() }), point]);
-const actionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('click'), target, button: z.enum(['left', 'right']).optional(), double: z.boolean().optional() }),
-  z.object({ action: z.literal('type'), text: z.string().min(1).max(8192), target: target.optional() }),
-  z.object({ action: z.literal('set_value'), element: z.number().int().nonnegative(), text: z.string().max(8192) }),
-  z.object({
-    action: z.literal('key'),
-    key: z.string().regex(/^(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|tab|escape|space|backspace|delete|home|end|pageup|pagedown|left|right|up|down)$/i),
-    modifiers: z
-      .array(z.enum(['ctrl', 'alt', 'shift']))
-      .max(3)
-      .optional(),
-  }),
-  z.object({
-    action: z.literal('scroll'),
-    direction: z.enum(['up', 'down', 'left', 'right']),
-    amount: z.number().int().min(1).max(50).optional(),
-    target: target.optional(),
-  }),
-  z.object({ action: z.literal('drag'), from: point, to: point }),
-]);
 
 const untilStopped = async <T>(pending: Promise<T>, signal: AbortSignal) => {
   signal.throwIfAborted();
@@ -65,14 +42,12 @@ const promptUser = async (message: string, detail: string, buttons: string[], si
 
 const exactScope = async (task: Task) => JSON.stringify([await fs.realpath(task.getProjectDir()), await fs.realpath(task.getTaskDir())]);
 const historyNotice = 'I contenuti condivisi sono salvati nella chat e visibili al modello e alle estensioni attive che leggono la conversazione.';
-const observationTextLimit = 24_000;
-const truncatedObservation = '\n[Osservazione troncata. Ripeti computer---observe con una query mirata al controllo che cerchi.]';
 
 export const createComputerUseTools = (task: Task, model: string, lifetime: AbortSignal, onCleanup?: (release: () => Promise<void>) => void) => {
   let connecting: Promise<Client> | undefined;
   let closing: Promise<void> = Promise.resolve();
   let sharing: { window: WindowRef; foreground: boolean; scope: string; work: NonNullable<ReturnType<typeof currentComputerWork>> } | undefined;
-  let snapshot: { id: string; capture?: string; width: number; height: number; observedAt: number } | undefined;
+  let snapshot: WindowSnapshot | undefined;
   let busy = false;
   const release = () => {
     sharing = undefined;
@@ -165,7 +140,7 @@ export const createComputerUseTools = (task: Task, model: string, lifetime: Abor
       throw new Error('Seleziona e condividi una finestra per questo incarico.');
     }
     const reply = await call('list_windows', { pid: selected.window.pid }, signal);
-    const list = z.object({ windows: z.array(windowSchema) }).safeParse(reply.structuredContent);
+    const list = windowListSchema.safeParse(reply.structuredContent);
     if (
       !list.success ||
       !list.data.windows.some(
@@ -249,7 +224,7 @@ export const createComputerUseTools = (task: Task, model: string, lifetime: Abor
           }
         }
         const response = await call('list_windows', {}, signal);
-        const all = z.object({ windows: z.array(windowSchema) }).parse(response.structuredContent).windows;
+        const all = windowListSchema.parse(response.structuredContent).windows;
         const search = query.trim().toLowerCase();
         const matches = all.filter((win) => win.pid !== process.pid && win.title && (win.title + ' ' + win.app_name).toLowerCase().includes(search));
         if (!matches.length) {
@@ -297,58 +272,19 @@ export const createComputerUseTools = (task: Task, model: string, lifetime: Abor
       serial(opt.abortSignal, async (signal) => {
         const selected = await ensureShared(signal);
         snapshot = undefined;
-        const { pid, window_id } = selected.window;
         const reply = await call(
           'get_window_state',
-          { pid, window_id, include_screenshot: screenshot, max_image_dimension: 0, max_elements: 180, ...(query ? { query } : {}) },
+          observationArgs(selected.window, screenshot, query),
           signal,
           () => sharing === selected && selected.work === currentComputerWork(task),
         );
-        if (reply.isError) {
-          throw new Error('Il driver non ha potuto osservare la finestra.');
-        }
-        const state = z
-          .object({
-            pid: z.literal(pid),
-            window_id: z.literal(window_id),
-            snapshot_id: z.string(),
-            capture_id: z.string().optional(),
-            screenshot_width: z.number().int().positive().optional(),
-            screenshot_height: z.number().int().positive().optional(),
-          })
-          .parse(reply.structuredContent);
-        const parts = reply.content.filter(
-          (part): part is Extract<typeof part, { type: 'text' | 'image' }> =>
-            part.type === 'text' ||
-            (screenshot && part.type === 'image' && ['image/png', 'image/jpeg'].includes(part.mimeType) && part.data.length <= 8_000_000),
-        );
+        const observed = readObservation(reply, selected.window, screenshot, 'computer---observe');
         if (selected.scope !== (await exactScope(task)) || sharing !== selected || selected.work !== currentComputerWork(task)) {
           throw new Error('Condivisione terminata.');
         }
         signal.throwIfAborted();
-        snapshot = {
-          id: state.snapshot_id,
-          capture: parts.some((p) => p.type === 'image') ? state.capture_id : undefined,
-          width: state.screenshot_width ?? 0,
-          height: state.screenshot_height ?? 0,
-          observedAt: Date.now(),
-        };
-        const truncated = parts.reduce((length, part) => length + (part.type === 'text' ? part.text.length : 0), 0) > observationTextLimit;
-        let remaining = observationTextLimit - (truncated ? truncatedObservation.length : 0);
-        const content: typeof parts = [];
-        for (const part of parts) {
-          if (part.type === 'image') {
-            content.push(part);
-          } else if (remaining || !truncated) {
-            const prefix = part.text.slice(0, remaining);
-            remaining -= prefix.length;
-            const text = prefix.length < part.text.length ? prefix.replace(/[\uD800-\uDBFF]$/, '') : prefix;
-            content.push({ type: 'text', text });
-          }
-        }
-        if (truncated) {
-          content.push({ type: 'text', text: truncatedObservation });
-        }
+        snapshot = observed.snapshot;
+        const { content } = observed;
         return { content };
       }),
   });
@@ -366,79 +302,14 @@ export const createComputerUseTools = (task: Task, model: string, lifetime: Abor
         if (foreground && !selected.foreground) {
           throw new Error('Il primo piano richiede il consenso dalla finestra di selezione.');
         }
-        const coordinates = (value: z.infer<typeof point>) => {
-          if (!frame.capture || Date.now() - frame.observedAt > 60_000 || value.x >= frame.width || value.y >= frame.height) {
-            throw new Error('Servono coordinate valide nell’ultima immagine della finestra.');
-          }
-          return value;
-        };
-        const locate = (value: z.infer<typeof target> | undefined) =>
-          value && ('element' in value ? { element_token: frame.id + ':' + value.element } : coordinates(value));
-        const { pid, window_id } = selected.window;
-        const delivery_mode = foreground ? 'foreground' : 'background';
-        let name: string;
-        let args: Record<string, unknown> = { target: { kind: 'window', pid, window_id }, delivery_mode };
-        switch (gesture.action) {
-          case 'set_value':
-            name = 'set_value';
-            args = { pid, window_id, element_token: frame.id + ':' + gesture.element, value: gesture.text, delivery_mode };
-            break;
-          case 'click':
-            name = 'click';
-            if (gesture.double) {
-              args.count = 2;
-            }
-            if (gesture.button === 'right') {
-              args.button = 'right';
-            }
-            if ('x' in gesture.target) {
-              args.capture_id = frame.capture;
-            }
-            Object.assign(args, locate(gesture.target));
-            break;
-          case 'type':
-            name = 'type_text';
-            Object.assign(args, locate(gesture.target), { text: gesture.text });
-            break;
-          case 'key':
-            name = 'press_key';
-            Object.assign(args, { key: gesture.key, modifiers: gesture.modifiers ?? [] });
-            break;
-          case 'scroll':
-            name = 'scroll';
-            Object.assign(args, locate(gesture.target), { direction: gesture.direction, amount: gesture.amount ?? 3 });
-            break;
-          case 'drag':
-            name = 'drag';
-            coordinates(gesture.from);
-            coordinates(gesture.to);
-            Object.assign(args, { from_x: gesture.from.x, from_y: gesture.from.y, to_x: gesture.to.x, to_y: gesture.to.y });
-            break;
-        }
+        const { name, args } = driverCall(gesture, frame, selected.window, foreground);
         snapshot = undefined;
         const reply = await call(name, args, signal, () => sharing === selected && selected.work === currentComputerWork(task));
         signal.throwIfAborted();
         if (selected.work !== currentComputerWork(task)) {
           throw new Error('Condivisione terminata. Verifica l’esito prima di riprovare.');
         }
-        const status = z
-          .object({
-            effect: z.string().optional(),
-            code: z.string().optional(),
-            status: z.string().optional(),
-            hint: z.string().optional(),
-            refusal: z.object({ code: z.string() }).optional(),
-          })
-          .safeParse(reply.structuredContent);
-        return (
-          (reply.isError || (status.success && status.data.status === 'refused') ? 'Azione rifiutata' : 'Azione inviata') +
-          (status.success
-            ? ' · ' +
-              (status.data.effect ?? status.data.refusal?.code ?? status.data.code ?? 'esito da verificare') +
-              (status.data.hint ? '. ' + status.data.hint.slice(0, 400) : '')
-            : '') +
-          '. Osserva la finestra per verificare il risultato.'
-        );
+        return describeActionReply(reply, 'Osserva la finestra per verificare il risultato.');
       }),
   });
   const close = tool<Record<string, never>, string, Record<string, unknown>>({

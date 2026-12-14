@@ -186,8 +186,10 @@ export const createDriverPreparation = (prepare: (directory: string, signal: Abo
 
 const prepareSharedDriver = createDriverPreparation((directory, signal) => prepareDriverCache(directory, signal, { verify, install }));
 
-export const openComputerDriver = async (signal: AbortSignal) => {
-  const directory = path.join(AIDER_DESK_BIN_DIR, 'cua-driver-0.52.0-win-x64');
+export const driverFolderName = 'cua-driver-0.52.0-win-x64';
+
+/** Downloads and verifies the pinned driver on first use (32 MB), then starts it as a private MCP client. */
+export const openComputerDriver = async (signal: AbortSignal, directory = path.join(AIDER_DESK_BIN_DIR, driverFolderName)) => {
   await prepareSharedDriver(directory, signal);
   signal.throwIfAborted();
   const transport = new StdioClientTransport({

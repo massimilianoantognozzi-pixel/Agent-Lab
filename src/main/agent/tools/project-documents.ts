@@ -39,7 +39,7 @@ const sheet = z.strictObject({
     .optional(),
 });
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/);
-const requestSchema = z.strictObject({
+export const requestSchema = z.strictObject({
   outputDirectory: z.string().min(1).max(240).describe('New directory relative to the project, e.g. consegne/preventivo-v1.'),
   formats: z.array(format).min(1).max(3),
   template: slug.optional().describe('Name from document-templates/<name>.json. Omit for the project default.'),
